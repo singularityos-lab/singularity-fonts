@@ -1,4 +1,4 @@
-using Gtk;
+using Sit;
 
 namespace Singularity.Apps.Fonts {
 
@@ -172,11 +172,11 @@ namespace Singularity.Apps.Fonts {
         public async void restore_model (Variant model) throws Error {
         }
 
-        public string window_kind (Gtk.Window w) {
+        public string window_kind (Sit.Window w) {
             return (w is FontsWindow) ? "fonts" : "";
         }
 
-        public Variant save_window (Gtk.Window w) {
+        public Variant save_window (Sit.Window w) {
             return ((FontsWindow) w).save_migration ();
         }
 
@@ -190,7 +190,7 @@ namespace Singularity.Apps.Fonts {
             return found;
         }
 
-        public async Gtk.Window? rebuild_window (string kind, Variant data) throws Error {
+        public async Sit.Window? rebuild_window (string kind, Variant data) throws Error {
             if (kind != "fonts") return null;
             var window = new FontsWindow (this);
             yield window.restore_migration (data);

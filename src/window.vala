@@ -1,4 +1,4 @@
-using Gtk;
+using Sit;
 using Singularity.Widgets;
 
 namespace Singularity.Apps.Fonts {
@@ -92,7 +92,7 @@ namespace Singularity.Apps.Fonts {
             selection = new SingleSelection (store);
             selection.autoselect = false;
             selection.can_unselect = true;
-            selection.selected = Gtk.INVALID_LIST_POSITION;
+            selection.selected = Sit.INVALID_LIST_POSITION;
             selection.notify["selected"].connect (() => {
                 var fam = selection.selected_item as Family;
                 if (fam != null) show_family (fam, null);
@@ -352,7 +352,7 @@ namespace Singularity.Apps.Fonts {
             var items = catalog.filter (current, query);
             title.label = query.strip () != "" ? _("Results") : label_for (current);
             subtitle.label = ngettext ("%d family", "%d families", items.size).printf (items.size);
-            selection.selected = Gtk.INVALID_LIST_POSITION;
+            selection.selected = Sit.INVALID_LIST_POSITION;
             store.remove_all ();
             var array = new Object[items.size];
             for (int i = 0; i < items.size; i++) array[i] = items[i];
@@ -443,7 +443,7 @@ namespace Singularity.Apps.Fonts {
 
         private void close_panel () {
             pending_file = null;
-            selection.selected = Gtk.INVALID_LIST_POSITION;
+            selection.selected = Sit.INVALID_LIST_POSITION;
             panel_revealer.reveal_child = false;
             sync_actions ();
         }
@@ -550,7 +550,7 @@ namespace Singularity.Apps.Fonts {
             var fam = new Family (parts[0]);
             fam.kind = Catalog.classify (parts[0], 0);
             fam.faces.add (new Face (parts.length > 1 && parts[1] != "" ? parts[1] : "Regular", path, 80, parts.length > 1 && parts[1].down ().contains ("italic")));
-            selection.selected = Gtk.INVALID_LIST_POSITION;
+            selection.selected = Sit.INVALID_LIST_POSITION;
             show_family (fam, file);
         }
 
