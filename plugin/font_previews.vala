@@ -3,7 +3,7 @@ using GLib;
 namespace Singularity.Apps.Fonts {
 
     public class FontIconProvider : Object, Singularity.FileIconProvider {
-        private HashTable<string, Gdk.Texture> cache = new HashTable<string, Gdk.Texture> (str_hash, str_equal);
+        private HashTable<string, Sit.Texture> cache = new HashTable<string, Sit.Texture> (str_hash, str_equal);
 
         public bool matches (GLib.File file, string? content_type) {
             if (file.get_path () == null) return false;
@@ -22,7 +22,7 @@ namespace Singularity.Apps.Fonts {
             }
         }
 
-        public async Gdk.Paintable? load_icon (GLib.File file, int size) {
+        public async Sit.Paintable? load_icon (GLib.File file, int size) {
             string? path = file.get_path ();
             if (path == null) return null;
             int px = size > 0 ? size : 48;
@@ -38,7 +38,7 @@ namespace Singularity.Apps.Fonts {
             var png = Sample.render (null, path, px, px);
             if (png == null) return null;
             try {
-                var texture = Gdk.Texture.from_bytes (png);
+                var texture = Sit.Texture.from_bytes (png);
                 cache.insert (key, texture);
                 return texture;
             } catch (Error e) {

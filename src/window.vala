@@ -186,9 +186,9 @@ namespace Singularity.Apps.Fonts {
             content.append (panel_revealer);
             set_content (content);
 
-            var drop = new DropTarget (typeof (Gdk.FileList), Gdk.DragAction.COPY);
+            var drop = new DropTarget (typeof (Sit.FileList), Sit.DragAction.COPY);
             drop.drop.connect ((value, x, y) => {
-                var list = (Gdk.FileList) value.get_boxed ();
+                var list = (Sit.FileList) value.get_boxed ();
                 foreach (var file in list.get_files ()) {
                     preview_file (file);
                     break;
@@ -199,7 +199,7 @@ namespace Singularity.Apps.Fonts {
 
             var keys = new EventControllerKey ();
             keys.key_pressed.connect ((keyval, code, state) => {
-                if (keyval == Gdk.Key.Escape && panel_revealer.reveal_child) {
+                if (keyval == Sit.Key.Escape && panel_revealer.reveal_child) {
                     close_panel ();
                     return true;
                 }
@@ -484,7 +484,7 @@ namespace Singularity.Apps.Fonts {
                 l.ellipsize = Pango.EllipsizeMode.END;
                 apply_font (l, fam.name, f.weight, f.italic, 15);
                 row.append (l);
-                var ext = new Label (Path.get_basename (f.file));
+                var ext = new Label (GLib.Path.get_basename (f.file));
                 ext.add_css_class ("dim-label");
                 ext.add_css_class ("caption");
                 ext.ellipsize = Pango.EllipsizeMode.MIDDLE;
