@@ -279,7 +279,7 @@ fn main(args [String]) i32 {
     var options = sinty.NewAppOptions("singularity-fonts")
     options.Add("install", "", Tr("Choose a font file to install"), "")
     match options.Settle(args) {
-        Some(status): return status
+        Some(status): { return status }
         None: {}
     }
     sinty.RunApp<FontsApp>(appId(), "singularity-fonts", Tr("Fonts"), true, args, fn(host sinty.AppHost) FontsApp {
