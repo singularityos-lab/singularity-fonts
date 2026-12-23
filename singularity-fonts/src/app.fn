@@ -276,6 +276,12 @@ fn fontsCss() String {
 
 fn main(args [String]) i32 {
     i18n.SetLocale("singularity-fonts", i18n.ProgramLocaleDirectory())
+    var options = sinty.NewAppOptions("singularity-fonts")
+    options.Add("install", "", Tr("Choose a font file to install"), "")
+    match options.Settle(args) {
+        Some(status): return status
+        None: {}
+    }
     sinty.RunApp<FontsApp>(appId(), "singularity-fonts", Tr("Fonts"), true, args, fn(host sinty.AppHost) FontsApp {
         FontsApp { host = host installPending = false }
     })
