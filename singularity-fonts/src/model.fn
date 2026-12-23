@@ -256,7 +256,7 @@ fn refreshCache(directory String) void {
 
 fn installNow(source String, directory String) Result<String, String> {
     const target = directory + "/" + path.FileName(source)
-    if !sinty.MakeFolder(directory) return .Err(Tr("The font folder could not be created."))
+    discard sinty.MakeFolder(directory)
     if sinty.FileExists(target) return .Err("")
     gio.FileCopy(source, target, 0) else problem { return .Err(text.Copy(problem.Message)) }
     refreshCache(directory)
