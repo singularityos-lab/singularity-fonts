@@ -1,5 +1,4 @@
-src/app.vala
-src/window.vala
-src/model.vala
-src/search.vala
-src/sample.vala
+singularity-fonts/src/app.fn
+singularity-fonts/src/model.fn
+singularity-fonts/src/search.fn
+singularity-fonts/src/window.fn

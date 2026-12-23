@@ -1,0 +1,199 @@
+package main
+
+import sinty
+import sinty.collections as col
+
+import std.path
+import std.text
+import texts
+import std.format
+
+fn faceJson(face Face) String {
+    "{\"style\":" + texts.JSONText(face.Style) + ",\"weight\":" + format.I32(PangoWeight(face.Weight)) +
+        ",\"italic\":" + boolJson(face.Italic) + ",\"file\":" + texts.JSONText(face.File) + "}"
+}
+
+fn boolJson(value bool) String {
+    if value return "true"
+    "false"
+}
+
+fn answerList(host sinty.AppHost, call sinty.AgentCall) void {
+    var arguments = sinty.AgentArguments(call)
+    const category = texts.TrimSpace(sinty.AgentText(&arguments, "category"))
+    const query = texts.TrimSpace(sinty.AgentText(&arguments, "query"))
+    const limit = i32.From(sinty.AgentNumber(&arguments, "limit", 100, 1, 500)) else { 100 }
+    const kept = sinty.KeepAgentCall(call)
+    host.Hold()
+    LoadCatalog(fn(catalog Catalog) void capture($kept, $category, $query, limit, host) {
+        const found = catalog.Filter(if category == "" { "all" } else { text.Copy(category) }, query)
+        var list = texts.NewList()
+        found.Each(fn(index i32, family Family) void capture(limit, &list) {
+            if index >= limit return
+            var entry = "{\"name\":" + texts.JSONText(family.Name) + ",\"category\":\"" + family.Kind.Id() + "\",\"styles\":" + format.I32(family.Faces.Len())
+            if family.User { entry = entry + ",\"installed_by_you\":true" }
+            list.Append(entry + "}")
+        })
+        sinty.ReplyIntent(kept, "{\"total\":" + format.I32(found.Len()) + ",\"families\":[" + texts.Join(list, ",") + "]}")
+        host.Release()
+    })
+}
+
+fn answerFamily(host sinty.AppHost, call sinty.AgentCall) void {
+    var arguments = sinty.AgentArguments(call)
+    const name = texts.TrimSpace(sinty.AgentText(&arguments, "name"))
+    const kept = sinty.KeepAgentCall(call)
+    host.Hold()
+    LoadCatalog(fn(catalog Catalog) void capture($kept, $name, host) {
+        host.Release()
+        const family = catalog.Find(name, true) else {
+            sinty.FailIntent(kept, .NotFound, "no font family " + name + "; see fonts_list")
+            return
+        }
+        var faces = texts.NewList()
+        family.Faces.Each(fn(index i32, face Face) void capture(&faces) {
+            discard index
+            faces.Append(faceJson(face))
+        })
+        sinty.ReplyIntent(kept, "{\"name\":" + texts.JSONText(family.Name) + ",\"category\":\"" + family.Kind.Id() +
+            "\",\"installed_by_you\":" + boolJson(family.User) + ",\"faces\":[" + texts.Join(faces, ",") + "]}")
+    })
+}
+
+fn isRegularFile(file String) bool { sinty.FileExists(file) && !sinty.IsFolder(file) }
+
+fn answerInstall(host sinty.AppHost, call sinty.AgentCall) void {
+    var arguments = sinty.AgentArguments(call)
+    const asked = texts.TrimSpace(sinty.AgentText(&arguments, "path"))
+    const file = sinty.MigrationLocalPath(asked)
+    if asked == "" || !isRegularFile(file) {
+        sinty.FailIntent(call, .NotFound, "no font file at " + file)
+        return
+    }
+    const kept = sinty.KeepAgentCall(call)
+    host.Hold()
+    const source = text.Copy(file)
+    QueryFont(source, fn($info Option<String>) void capture($kept, $file, host) {
+        const described = info else {
+            sinty.FailIntent(kept, .InvalidArgument, path.FileName(file) + " is not a font file")
+            host.Release()
+            return
+        }
+        const name = texts.TrimSpace(texts.Split(described, 124).At(0))
+        const answering = sinty.KeepAgentCall(kept)
+        InstallFont(file, fn($result Result<String, String>) void capture($answering, $name, host) {
+            const installed = result else problem {
+                sinty.FailIntent(answering, .Failed, problem)
+                host.Release()
+                return
+            }
+            const last = sinty.KeepAgentCall(answering)
+            const wanted = text.Copy(name)
+            LoadCatalog(fn(catalog Catalog) void capture($last, $wanted, $installed, host) {
+                replyInstalled(last, catalog.Find(wanted, true), wanted, installed)
+                host.Release()
+            })
+        })
+    })
+}
+
+fn replyInstalled(call sinty.AgentCall, $found Option<Family>, name String, file String) void {
+    const missing = name + " was copied but the system does not list it yet"
+    const family = found else {
+        sinty.FailIntent(call, .Failed, missing)
+        return
+    }
+    if !family.User {
+        sinty.FailIntent(call, .Failed, missing)
+        return
+    }
+    sinty.ReplyIntent(call, "{\"installed\":" + texts.JSONText(family.Name) + ",\"file\":" + texts.JSONText(file) +
+        ",\"for\":\"this account only\",\"undo\":" + texts.JSONText("fonts_remove with name " + family.Name) + "}")
+}
+
+fn answerRemove(host sinty.AppHost, call sinty.AgentCall) void {
+    var arguments = sinty.AgentArguments(call)
+    const name = texts.TrimSpace(sinty.AgentText(&arguments, "name"))
+    const kept = sinty.KeepAgentCall(call)
+    host.Hold()
+    LoadCatalog(fn(catalog Catalog) void capture($kept, $name, host) {
+        const family = catalog.Find(name, true) else {
+            sinty.FailIntent(kept, .NotFound, "no font family " + name)
+            host.Release()
+            return
+        }
+        if !family.User {
+            sinty.FailIntent(kept, .Failed, family.Name + " comes with the system and cannot be removed here")
+            host.Release()
+            return
+        }
+        const files = UserFiles(family)
+        const removed = text.Copy(family.Name)
+        RemoveFont(family, fn($problem Option<String>) void capture($kept, $files, $removed, host) {
+            match problem {
+                Some(message): {
+                    sinty.FailIntent(kept, .Failed, message)
+                    host.Release()
+                    return
+                }
+                None: {}
+            }
+            LoadCatalog(fn(after Catalog) void capture($kept, $files, $removed, host) {
+                replyRemoved(kept, after.Find(removed, true), removed, files)
+                host.Release()
+            })
+        })
+    })
+}
+
+fn replyRemoved(call sinty.AgentCall, after Option<Family>, name String, files texts.List) void {
+    match after {
+        Some(family): {
+            if family.User {
+                sinty.FailIntent(call, .Failed, name + " is still installed")
+                return
+            }
+        }
+        None: {}
+    }
+    var list = texts.NewList()
+    var index = 0
+    while index < files.Len() {
+        list.Append(texts.JSONText(files.At(index)))
+        index += 1
+    }
+    sinty.ReplyIntent(call, "{\"removed\":" + texts.JSONText(name) + ",\"moved_to_trash\":[" + texts.Join(list, ",") +
+        "],\"undo\":\"restore the files from the Trash, then fonts_install each of them\"}")
+}
+
+/// Adds what the system agent can ask of Fonts.
+fn InstallIntents(host sinty.AppHost) void {
+    host.AddIntent(
+        "fonts_list",
+        "Font families on this computer, optionally by category (sans, serif, mono, display, user for the ones the person installed) or name.",
+        "{\"type\":\"object\",\"properties\":{\"category\":{\"type\":\"string\",\"enum\":[\"all\",\"sans\",\"serif\",\"mono\",\"display\",\"user\"]},\"query\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}}}",
+        .Read,
+        fn(call sinty.AgentCall) void capture(host) { answerList(host, call) }
+    )
+    host.AddIntent(
+        "fonts_family",
+        "The styles of one font family, with weight, italic and file.",
+        "{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"}},\"required\":[\"name\"]}",
+        .Read,
+        fn(call sinty.AgentCall) void capture(host) { answerFamily(host, call) }
+    )
+    host.AddIntent(
+        "fonts_install",
+        "Install a font file (.ttf, .otf, .woff) for this account.",
+        "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}",
+        .Undoable,
+        fn(call sinty.AgentCall) void capture(host) { answerInstall(host, call) }
+    )
+    host.AddIntent(
+        "fonts_remove",
+        "Remove a font family the person installed; its files go to the Trash.",
+        "{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"}},\"required\":[\"name\"]}",
+        .Undoable,
+        fn(call sinty.AgentCall) void capture(host) { answerRemove(host, call) }
+    )
+}

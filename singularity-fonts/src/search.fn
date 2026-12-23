@@ -1,0 +1,134 @@
+package main
+
+import sinty
+import sinty.collections as col
+import sit.gio as gio
+import std.text
+import texts
+
+fn maxResults() i32 { 12 }
+
+struct searchState {
+    catalog Option<Catalog>
+    loadedAt i64
+}
+
+@threadlocal
+var searched searchState = searchState { catalog = .None loadedAt = 0 }
+
+fn monotonicMs() i64 { gio.GetMonotonicTime() / 1000 }
+
+fn copyCatalog(catalog Option<Catalog>) Option<Catalog> {
+    match catalog {
+        Some(known): .Some(known.Copy())
+        None: .None
+    }
+}
+
+/// Hands over a catalog at most thirty seconds old.
+fn currentCatalog($done fn(Catalog) void) void {
+    const now = monotonicMs()
+    const known = searched.With(fn(state searchState) Option<Catalog> capture(now) {
+        if now - state.loadedAt > 30000 return .None
+        copyCatalog(state.catalog)
+    })
+    match known {
+        Some(catalog): {
+            done(catalog)
+            return
+        }
+        None: {}
+    }
+    LoadCatalog(fn(catalog Catalog) void capture($done) {
+        searched.Edit(fn(&state searchState) void capture(catalog) {
+            state.catalog = .Some(catalog.Copy())
+            state.loadedAt = monotonicMs()
+        })
+        done(catalog)
+    })
+}
+
+/// Answers one call of the desktop search.
+fn AnswerSearch(host sinty.AppHost, call sinty.SearchCall) void {
+    const method = text.Copy(call.Method)
+    if method == "GetInitialResultSet" || method == "GetSubsearchResultSet" {
+        const query = gio.Utf8Casefold(texts.TrimSpace(texts.Join(call.Terms, " ")))
+        if text.ByteLen(query) == 0 || texts.RuneAt(query, 0).Width >= text.ByteLen(query) {
+            sinty.ReplySearchResults(call, texts.NewList())
+            return
+        }
+        const kept = sinty.KeepSearchCall(call)
+        currentCatalog(fn(catalog Catalog) void capture($kept, $query) { sinty.ReplySearchResults(kept, matchingNames(catalog, query)) })
+        return
+    }
+    if method == "GetResultMetas" {
+        const kept = sinty.KeepSearchCall(call)
+        currentCatalog(fn(catalog Catalog) void capture($kept) { replyMetas(kept, catalog) })
+        return
+    }
+    if method == "ActivateResult" {
+        ShowNamed(host, call.Id)
+        sinty.ReplySearchDone(call)
+        return
+    }
+    if method == "ActivateAction" {
+        sinty.ReplySearchCopy(call, call.Id, false, 0)
+        return
+    }
+    sinty.ReplySearchDone(call)
+}
+
+fn matchingNames(catalog Catalog, query String) texts.List {
+    var starts = texts.NewList()
+    var contains = texts.NewList()
+    catalog.Families.Each(fn(index i32, family Family) void capture(query, &starts, &contains) {
+        discard index
+        const name = gio.Utf8Casefold(family.Name)
+        if text.StartsWith(name, query) {
+            starts.Append(text.Copy(family.Name))
+            return
+        }
+        if text.Contains(name, query) { contains.Append(text.Copy(family.Name)) }
+    })
+    var ids = texts.NewList()
+    var index = 0
+    while index < starts.Len() && ids.Len() < maxResults() {
+        ids.Append(starts.At(index))
+        index += 1
+    }
+    index = 0
+    while index < contains.Len() && ids.Len() < maxResults() {
+        ids.Append(contains.At(index))
+        index += 1
+    }
+    ids
+}
+
+fn replyMetas(call sinty.SearchCall, catalog Catalog) void {
+    var metas = sinty.NewSearchMetas()
+    var index = 0
+    while index < call.Ids.Len() {
+        const id = call.Ids.At(index)
+        index += 1
+        const family = catalog.Find(id, false) else { continue }
+        var details = sinty.NewSearchMetaDetails()
+        match sinty.RenderFontSample(family.Name, "", 112, 80) {
+            Some(png): { details.PreviewIcon = .Some(gio.Icon.Bytes($png)) }
+            None: {}
+        }
+        var actions = sinty.NewSearchActions()
+        actions.Add("copy", Tr("Copy Font Name"), "edit-copy-symbolic")
+        metas.AddDetailed(
+            sinty.SearchMeta {
+                Id = id
+                Name = text.Copy(family.Name)
+                Description = family.Kind.Label() + " · " + family.StylesLabel()
+                Icon = ""
+                Score = 0.0
+            },
+            $details,
+            &actions
+        )
+    }
+    sinty.ReplySearchMetas(call, &metas)
+}

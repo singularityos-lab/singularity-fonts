@@ -1,0 +1,906 @@
+package main
+
+import sinty
+import sinty.collections as col
+import sinty.i18n
+import sit
+import sit.gio as gio
+import std.format
+import std.path
+import std.text
+import texts
+
+/// Shows a label in a family, at a weight, slant and size.
+fn ApplyFont(label sit.Label, family String, weight i32, italic bool, points i32) void {
+    var attributes = sit.NewAttrList()
+    const css = u32.From(PangoWeight(weight)) else { 400 }
+    attributes.Insert(whole(.Family(text.Copy(family))))
+    attributes.Insert(whole(.Weight(css)))
+    attributes.Insert(whole(.Style(if italic { "italic" } else { "normal" })))
+    attributes.Insert(whole(.Size(i64.From(points) * 1024)))
+    label.SetAttributes(&attributes)
+}
+
+fn whole($value sit.TextAttr) sit.TextAttribute {
+    sit.TextAttribute { Start = 0 End = 4294967295 Value = value }
+}
+
+/// A group of families listed in the sidebar.
+struct Category {
+    Id String
+    Label String
+    Icon String
+}
+
+fn category(id String, label String, icon String) Category {
+    Category { Id = text.Copy(id) Label = text.Copy(label) Icon = text.Copy(icon) }
+}
+
+fn categories() col.Vec<Category> {
+    var all = col.NewVec<Category>()
+    all.Push(category("all", Tr("All Fonts"), "font-x-generic-symbolic"))
+    all.Push(category("sans", Tr("Sans Serif"), "fonts-sans-symbolic"))
+    all.Push(category("serif", Tr("Serif"), "fonts-serif-symbolic"))
+    all.Push(category("mono", Tr("Monospace"), "fonts-mono-symbolic"))
+    all.Push(category("display", Tr("Display & Handwriting"), "fonts-display-symbolic"))
+    all.Push(category("user", Tr("Installed by You"), "user-home-symbolic"))
+    all
+}
+
+fn labelFor(id String) String {
+    const all = categories()
+    var label = ""
+    all.Each(fn(index i32, found Category) void capture(id, &label) {
+        discard index
+        if text.Equal(found.Id, id) { label = text.Copy(found.Label) }
+    })
+    label
+}
+
+/// The parts of a window the code updates.
+struct FontsWindow {
+    window sinty.AppWindow
+    search sinty.SearchBubble
+    store sit.ListStore
+    selection sit.SingleSelection
+    grid sit.GridView
+    stack sit.Stack
+    empty sinty.StatusPage
+    clear sit.Button
+    title sit.Label
+    subtitle sit.Label
+    revealer sit.Revealer
+    detailName sit.Label
+    detailMeta sit.Label
+    sampleEntry sit.Entry
+    sizes sit.Box
+    styles sit.Box
+    installButton sit.Button
+    removeButton sit.Button
+
+    fn key(self) String { windowKey(self.window.Window) }
+
+    fn handle(self) FontsWindow {
+        FontsWindow {
+            window = self.window search = self.search store = self.store selection = self.selection
+            grid = self.grid stack = self.stack empty = self.empty clear = self.clear title = self.title subtitle = self.subtitle
+            revealer = self.revealer detailName = self.detailName detailMeta = self.detailMeta sampleEntry = self.sampleEntry
+            sizes = self.sizes styles = self.styles installButton = self.installButton removeButton = self.removeButton
+        }
+    }
+
+    fn textOf(self, read fn(windowRecord) String) String {
+        var found = ""
+        editWindow(self.key(), fn(&record windowRecord) void capture(read, &found) { found = read(record) })
+        found
+    }
+
+    fn current(self) String { self.textOf(fn(record windowRecord) String { text.Copy(record.current) }) }
+
+    fn query(self) String { self.textOf(fn(record windowRecord) String { text.Copy(record.query) }) }
+
+    fn pendingFile(self) String { self.textOf(fn(record windowRecord) String { text.Copy(record.pendingFile) }) }
+
+    fn alive(self) bool { windowExists(self.key()) }
+
+    fn shown(self) Option<Family> {
+        var found Option<Family> = .None
+        editWindow(self.key(), fn(&record windowRecord) void capture(&found) {
+            found = copyFamily(record.shown)
+        })
+        found
+    }
+
+    fn setCurrent(self, id String) void {
+        editWindow(self.key(), fn(&record windowRecord) void capture(id) { record.current = text.Copy(id) })
+    }
+
+    fn setQuery(self, query String) void {
+        editWindow(self.key(), fn(&record windowRecord) void capture(query) { record.query = text.Copy(query) })
+    }
+
+    fn setPendingFile(self, file String) void {
+        editWindow(self.key(), fn(&record windowRecord) void capture(file) { record.pendingFile = text.Copy(file) })
+    }
+
+    fn setPendingName(self, name String) void {
+        editWindow(self.key(), fn(&record windowRecord) void capture(name) { record.pendingName = text.Copy(name) })
+    }
+
+    fn choose(self, id String) void {
+        self.setCurrent(id)
+        self.refresh()
+    }
+
+    /// Reads the installed fonts again.
+    fn Reload(self) void {
+        self.reloadThen(fn() void {})
+    }
+
+    fn reloadThen(self, $after fn() void) void {
+        const window = self.handle()
+        LoadCatalog(fn(catalog Catalog) void capture($window, $after) {
+            if !window.alive() return
+            var preview = ""
+            editWindow(window.key(), fn(&record windowRecord) void capture(catalog, &preview) {
+                record.catalog = catalog.Copy()
+                record.ready = true
+                preview = replace record.preview with ""
+            })
+            window.refresh()
+            after()
+            if preview != "" { window.PreviewFile(preview) }
+        })
+    }
+
+    /// What the window needs to be rebuilt on another device.
+    fn SaveMigration(self) sinty.Variant {
+        var data = sinty.NewVariantBuilder("a{sv}")
+        data.AddEntry("collection", sinty.VariantText(self.current()))
+        data.AddEntry("query", sinty.VariantText(self.query()))
+        const file = self.pendingFile()
+        if file != "" {
+            data.AddEntry("preview", sinty.VariantText(sinty.MigrationPortablePath(file)))
+            return data.End()
+        }
+        match self.shown() {
+            Some(family): {
+                if self.revealer.GetRevealChild() { data.AddEntry("family", sinty.VariantText(family.Name)) }
+            }
+            None: {}
+        }
+        data.End()
+    }
+
+    /// The files the window shows, as portable paths.
+    fn MigrationFiles(self) texts.List {
+        var files = texts.NewList()
+        const file = self.pendingFile()
+        if file != "" { files.Append(sinty.MigrationPortablePath(file)) }
+        files
+    }
+
+    /// Puts back what SaveMigration kept.
+    fn RestoreMigration(self, data sinty.Variant) void {
+        const collection = data.LookupText("collection", "")
+        if labelFor(collection) != "" { self.setCurrent(collection) }
+        const query = data.LookupText("query", "")
+        self.setQuery(query)
+        self.search.Entry().SetText(query)
+        const family = data.LookupText("family", "")
+        if family != "" { self.setPendingName(family) }
+        const saved = data.LookupText("preview", "")
+        const file = if saved == "" { "" } else { sinty.MigrationLocalPath(saved) }
+        var ready = false
+        editWindow(self.key(), fn(&record windowRecord) void capture(file, &ready) {
+            ready = record.ready
+            if !ready { record.preview = text.Copy(file) }
+        })
+        if !ready return
+        self.refresh()
+        if file != "" { self.PreviewFile(file) }
+    }
+
+    /// Selects a family by name.
+    fn ShowNamed(self, name String) void {
+        self.setPendingName(name)
+        self.setCurrent("all")
+        self.setQuery("")
+        var loaded = false
+        editWindow(self.key(), fn(&record windowRecord) void capture(&loaded) { loaded = record.catalog.Families.Len() > 0 })
+        if loaded { self.refresh() }
+    }
+
+    fn positionOf(self, name String) i32 {
+        var found = -1
+        editWindow(self.key(), fn(&record windowRecord) void capture(name, &found) {
+            record.listed.Each(fn(index i32, family Family) void capture(name, &found) {
+                if found < 0 && text.Equal(family.Name, name) { found = index }
+            })
+        })
+        found
+    }
+
+    fn selectPending(self) void {
+        const name = self.textOf(fn(record windowRecord) String { text.Copy(record.pendingName) })
+        if name == "" return
+        const position = u32.From(self.positionOf(name)) else { return }
+        self.setPendingName("")
+        self.selection.SetSelected(position)
+        self.grid.ScrollTo(position, sit.ListScrollFocus(), sit.NewScrollInfo())
+    }
+
+    fn familyAt(self, position u32) Option<Family> {
+        const at = i32.From(position) else { return .None }
+        listedFamily(self.key(), at)
+    }
+
+    fn refresh(self) void {
+        const current = self.current()
+        const query = self.query()
+        editWindow(self.key(), fn(&record windowRecord) void capture(current) {
+            record.rows.Each(fn(id String, row sinty.SidebarRow) void capture(current) { row.SetActive(text.Equal(id, current)) })
+        })
+        self.syncActions()
+        const searching = texts.TrimSpace(query) != ""
+        self.selection.SetSelected(sit.InvalidListPosition())
+        self.store.RemoveAll()
+        var count = 0
+        editWindow(self.key(), fn(&record windowRecord) void capture(current, query, &count) {
+            record.listed = record.catalog.Filter(current, query)
+            count = record.listed.Len()
+        })
+        self.title.SetLabel(if searching { Tr("Results") } else { labelFor(current) })
+        self.subtitle.SetLabel(i18n.Fill1(TrN("%d family", "%d families", count), format.I32(count)))
+        const added = u32.From(count) else { 0 }
+        self.store.SpliceWith(0, 0, added, fn(index u32) sit.ModelItem { .Number(i64.From(index)) })
+        self.showPlace(count, searching, current)
+        self.selectPending()
+    }
+
+    fn showPlace(self, count i32, searching bool, current String) void {
+        if count > 0 {
+            self.stack.SetVisibleChildName("grid")
+            return
+        }
+        if !searching && current == "user" {
+            self.stack.SetVisibleChildName("none")
+            return
+        }
+        self.empty.SetTitle(if searching { Tr("No Fonts Found") } else { Tr("No Fonts in This Collection") })
+        self.empty.SetDescription(if searching { Tr("Try another name.") } else { "" })
+        self.clear.SetVisible(searching)
+        self.stack.SetVisibleChildName("empty")
+    }
+
+    fn onSelected(self) void {
+        match self.familyAt(self.selection.GetSelected()) {
+            Some(family): { self.showFamily(family, "") }
+            None: {
+                if self.pendingFile() == "" { self.revealer.SetRevealChild(false) }
+            }
+        }
+        self.syncActions()
+    }
+
+    fn syncActions(self) void {
+        const open = self.revealer.GetRevealChild()
+        const pending = self.pendingFile() != ""
+        const family = self.shown()
+        const named = family.IsSome()
+        const removable = match family {
+            Some(known): known.User
+            None: false
+        }
+        self.window.EnableCommand("install", pending && self.installButton.GetSensitive())
+        self.window.EnableCommand("remove", open && !pending && removable)
+        self.window.EnableCommand("copy-name", open && named)
+        self.window.EnableCommand("close-preview", open)
+        self.window.SetChoice("collection", self.current())
+    }
+
+    fn closePanel(self) void {
+        self.setPendingFile("")
+        self.selection.SetSelected(sit.InvalidListPosition())
+        self.revealer.SetRevealChild(false)
+        self.syncActions()
+    }
+
+    fn sampleText(self) String {
+        const typed = texts.TrimSpace(self.sampleEntry.GetText())
+        if typed != "" return typed
+        Tr("The quick brown fox jumps over the lazy dog")
+    }
+
+    fn fillSamples(self, family Family) void {
+        emptyBox(self.sizes)
+        emptyBox(self.styles)
+        const face = regularFace(family)
+        const file = self.pendingFile()
+        const sample = self.sampleText()
+        const points = [12, 16, 22, 30, 40]
+        var at usize = 0
+        while at < len(points) {
+            const row = sit.NewBox(.Vertical, 0)
+            const tag = sit.NewLabel(format.I32(points[at]) + " pt")
+            tag.SetXalign(0.0)
+            tag.AddCssClass("dim-label")
+            tag.AddCssClass("caption")
+            row.Append(tag)
+            const label = sit.NewLabel(sample)
+            label.SetXalign(0.0)
+            label.SetWrap(true)
+            label.SetWrapMode(.WordChar)
+            label.SetSelectable(true)
+            applyFace(label, family.Name, face, file, points[at])
+            row.Append(label)
+            self.sizes.Append(row)
+            at += 1
+        }
+        const styles = self.styles
+        const name = text.Copy(family.Name)
+        family.Faces.Each(fn(index i32, style Face) void capture(styles, name, file) {
+            discard index
+            styles.Append(styleRow(name, style, file))
+        })
+    }
+
+    fn showFamily(self, family Family, file String) void {
+        editWindow(self.key(), fn(&record windowRecord) void capture(family, file) {
+            record.shown = .Some(family.Clone())
+            record.pendingFile = text.Copy(file)
+        })
+        self.detailName.SetLabel(family.Name)
+        const place = if file != "" { Tr("Not installed") } else {
+            if family.User { Tr("Installed by you") } else { Tr("Installed for everyone") }
+        }
+        self.detailMeta.SetLabel(family.Kind.Label() + " · " + family.StylesLabel() + " · " + place)
+        self.fillSamples(family)
+        self.installButton.SetVisible(file != "")
+        self.removeButton.SetVisible(file == "" && family.User)
+        self.revealer.SetVisible(true)
+        self.revealer.SetRevealChild(true)
+        self.syncActions()
+    }
+
+    fn chooseFile(self) void {
+        const dialog = sit.NewFileDialog()
+        dialog.SetTitle(Tr("Choose a Font File"))
+        const filter = sit.NewFileFilter()
+        filter.SetName(Tr("Font Files"))
+        const suffixes = ["ttf", "otf", "ttc", "woff", "woff2", "pfb"]
+        var at usize = 0
+        while at < len(suffixes) {
+            filter.AddSuffix(suffixes[at])
+            at += 1
+        }
+        filter.AddMimeType("font/ttf")
+        filter.AddMimeType("font/otf")
+        dialog.SetFilters([filter])
+        const window = self.handle()
+        dialog.OpenAsync(.Some(self.window.Window), .None, fn(asked sit.FileDialog, $result sit.FileDialogResult) void capture($window) {
+            const file = asked.OpenFinish($result) else { return }
+            if window.alive() { window.PreviewFile(file) }
+        })
+    }
+
+    /// Shows a font file that is not installed.
+    fn PreviewFile(self, file String) void {
+        if file == "" return
+        const window = self.handle()
+        const asked = text.Copy(file)
+        QueryFont(file, fn($info Option<String>) void capture($window, $asked) {
+            if !window.alive() return
+            const described = info else {
+                window.showError(Tr("Not a Font"), i18n.Fill1(Tr("\"%s\" could not be read as a font file."), path.FileName(asked)))
+                return
+            }
+            window.selection.SetSelected(sit.InvalidListPosition())
+            window.showFamily(fileFamily(described, asked), asked)
+        })
+    }
+
+    fn finishInstall(self) void {
+        self.installButton.SetSensitive(true)
+        self.syncActions()
+    }
+
+    fn installPending(self) void {
+        const file = self.pendingFile()
+        if file == "" return
+        self.installButton.SetSensitive(false)
+        self.syncActions()
+        const window = self.handle()
+        InstallFont(file, fn($result Result<String, String>) void capture($window) {
+            match result {
+                Ok(target): {
+                    discard target
+                    if window.alive() { window.showInstalled() }
+                }
+                Err(problem): {
+                    if !window.alive() return
+                    window.showError(Tr("Could Not Install"), problem)
+                    window.finishInstall()
+                }
+            }
+        })
+    }
+
+    fn showInstalled(self) void {
+        const name = match self.shown() {
+            Some(family): text.Copy(family.Name)
+            None: ""
+        }
+        self.setPendingFile("")
+        const window = self.handle()
+        self.reloadThen(fn() void capture($window, $name) {
+            window.setCurrent("user")
+            window.refresh()
+            match u32.From(window.positionOf(name)) {
+                Ok(position): { window.selection.SetSelected(position) }
+                Err(_): {}
+            }
+            window.finishInstall()
+        })
+    }
+
+    fn confirmRemove(self) void {
+        const family = self.shown() else { return }
+        const dialog = sinty.NewConfirmDialog(
+            self.window.Window,
+            Tr("Remove Font?"),
+            "user-trash-symbolic",
+            i18n.Fill1(Tr("\"%s\" will be moved to the Trash. Documents using it will show another font."), family.Name),
+            Tr("Remove"),
+            .Destructive
+        )
+        const window = self.handle()
+        dialog.OnResponse(fn(response sinty.ConfirmResponse) void capture($window, $family) {
+            match response {
+                Primary: { window.remove(family) }
+                _: {}
+            }
+        })
+        dialog.Present()
+    }
+
+    fn remove(self, family Family) void {
+        const window = self.handle()
+        RemoveFont(family, fn($problem Option<String>) void capture($window) {
+            if !window.alive() return
+            match problem {
+                Some(message): { window.showError(Tr("Could Not Remove"), message) }
+                None: {
+                    window.closePanel()
+                    window.Reload()
+                }
+            }
+        })
+    }
+
+    fn showError(self, title String, message String) void {
+        sinty.NewMessageDialog(self.window.Window, title, "dialog-error-symbolic", message, Tr("Close")).Present()
+    }
+}
+
+struct windowRecord {
+    window Option<FontsWindow>
+    rows col.Map<sinty.SidebarRow>
+    catalog Catalog
+    listed col.Vec<Family>
+    current String
+    query String
+    shown Option<Family>
+    pendingFile String
+    pendingName String
+    preview String
+    ready bool
+}
+
+@threadlocal
+var windows col.Map<windowRecord> = col.NewMap<windowRecord>()
+
+fn windowKey(window sit.Window) String {
+    const id = window.Id()
+    format.U32(id.Slot) + ":" + format.U32(id.Generation)
+}
+
+fn editWindow(key String, change fn(&windowRecord) void) void {
+    windows.Edit(fn(&all col.Map<windowRecord>) void capture(key, change) { discard all.Edit(key, change) })
+}
+
+fn windowExists(key String) bool {
+    windows.With(fn(all col.Map<windowRecord>) bool capture(key) { all.Has(key) })
+}
+
+fn windowFor(key String) Option<FontsWindow> {
+    var found Option<FontsWindow> = .None
+    editWindow(key, fn(&record windowRecord) void capture(&found) {
+        found = record.window
+    })
+    found
+}
+
+/// The Fonts window behind a window of the application, if it is one.
+fn FindFontsWindow(window sit.Window) Option<FontsWindow> { windowFor(windowKey(window)) }
+
+fn listedFamily(key String, at i32) Option<Family> {
+    var found Option<Family> = .None
+    editWindow(key, fn(&record windowRecord) void capture(at, &found) {
+        discard record.listed.Visit(at, fn(family Family) void capture(&found) { found = .Some(family.Clone()) })
+    })
+    found
+}
+
+fn copyFamily(family Option<Family>) Option<Family> {
+    match family {
+        Some(known): .Some(known.Clone())
+        None: .None
+    }
+}
+
+fn regularFace(family Family) Face {
+    const face = family.Regular() else { return Face { Style = "" File = "" Weight = 80 Italic = false } }
+    face
+}
+
+fn fileFamily(described String, file String) Family {
+    const parts = texts.Split(described, 124)
+    const name = parts.At(0)
+    const style = if parts.Len() > 1 { parts.At(1) } else { "" }
+    var faces = col.NewVec<Face>()
+    faces.Push(Face {
+        Style = if style != "" { text.Copy(style) } else { "Regular" }
+        File = text.Copy(file)
+        Weight = 80
+        Italic = text.Contains(gio.Utf8Strdown(style), "italic")
+    })
+    Family { Name = text.Copy(name) Kind = Classify(name, 0) User = false Faces = faces }
+}
+
+fn applyFace(label sit.Label, family String, face Face, file String, points i32) void {
+    if file != "" {
+        match sit.OpenFontFile(file) {
+            Some(opened): {
+                sit.SetLabelFontFile(label, opened, f64.From(points))
+                return
+            }
+            None: {}
+        }
+    }
+    ApplyFont(label, family, face.Weight, face.Italic, points)
+}
+
+fn styleRow(family String, face Face, file String) sit.Box {
+    const row = sit.NewBox(.Horizontal, 10)
+    row.AddCssClass("fonts-style-row")
+    const label = sit.NewLabel(face.Style)
+    label.SetXalign(0.0)
+    label.SetHexpand(true)
+    label.SetEllipsize(.End)
+    applyFace(label, family, face, file, 15)
+    row.Append(label)
+    const source = sit.NewLabel(path.FileName(face.File))
+    source.AddCssClass("dim-label")
+    source.AddCssClass("caption")
+    source.SetEllipsize(.Middle)
+    source.SetMaxWidthChars(18)
+    source.SetTooltipText(face.File)
+    row.Append(source)
+    row
+}
+
+fn emptyBox(box sit.Box) void {
+    while true {
+        const child = box.GetFirstChild() else { return }
+        box.Remove(child)
+    }
+}
+
+fn smallNumber(value i64) i32 {
+    const small = i32.From(value) else { return -1 }
+    small
+}
+
+fn itemIndex(item sit.ModelItem) i32 {
+    match item {
+        Number(value): smallNumber(value)
+        _: -1
+    }
+}
+
+fn newCardFactory(window sit.Window) sit.SignalListItemFactory {
+    const factory = sit.NewSignalListItemFactory()
+    discard factory.OnSetup(fn(item sit.ListItem) void {
+        const card = sit.NewBox(.Vertical, 6)
+        card.AddCssClass("fonts-card")
+        card.SetSizeRequest(168, 128)
+        const sample = sit.NewLabel("Aa")
+        sample.AddCssClass("fonts-card-sample")
+        sample.SetVexpand(true)
+        sample.SetEllipsize(.End)
+        const name = sit.NewLabel("")
+        name.SetEllipsize(.End)
+        name.SetMaxWidthChars(18)
+        const styles = sit.NewLabel("")
+        styles.AddCssClass("dim-label")
+        styles.AddCssClass("caption")
+        card.Append(sample)
+        card.Append(name)
+        card.Append(styles)
+        item.SetChild(card)
+    })
+    discard factory.OnBind(fn(item sit.ListItem) void capture(window) {
+        const key = windowKey(window)
+        const model = item.GetItem() else { return }
+        const family = listedFamily(key, itemIndex(model)) else { return }
+        const card = item.GetChild() else { return }
+        const first = card.GetFirstChild() else { return }
+        const second = first.GetNextSibling() else { return }
+        const third = second.GetNextSibling() else { return }
+        const sample = first.AsLabel() else { return }
+        const name = second.AsLabel() else { return }
+        const styles = third.AsLabel() else { return }
+        const face = regularFace(family)
+        ApplyFont(sample, family.Name, face.Weight, face.Italic, 30)
+        name.SetLabel(family.Name)
+        styles.SetLabel(family.StylesLabel())
+    })
+    factory
+}
+
+/// Builds a window of Fonts and starts reading the installed fonts.
+fn NewFontsWindow(host sinty.AppHost) FontsWindow {
+    const app = host.NewWindow(Tr("Fonts"), 1100, 740)
+    const key = windowKey(app.Window)
+    windows.Edit(fn(&all col.Map<windowRecord>) void capture(key) {
+        all.Set(key, windowRecord {
+            window = .None rows = col.NewMap<sinty.SidebarRow>() catalog = NewCatalog() listed = col.NewVec<Family>()
+            current = "all" query = "" shown = .None pendingFile = "" pendingName = "" preview = "" ready = false
+        })
+    })
+    const sidebar = sinty.NewAppSidebar(220)
+    app.SetSidebar(sidebar.Root)
+    app.SetSidebarVisible(true)
+    const search = app.AddBubbleSearch(Tr("Search Fonts"), fn(value String) void capture(app) { typed(windowKey(app.Window), value) })
+    search.Entry().SetInputHints(sit.InputHintsNoSpellcheck())
+    discard app.AddBubbleIcon("list-add-symbolic", Tr("Install Font File"), fn() void capture(app) {
+        const window = windowFor(windowKey(app.Window)) else { return }
+        window.chooseFile()
+    })
+
+    const content = sit.NewBox(.Horizontal, 0)
+    const main = sit.NewBox(.Vertical, 0)
+    main.SetHexpand(true)
+    const header = sit.NewBox(.Vertical, 2)
+    header.SetMarginStart(24)
+    header.SetMarginEnd(24)
+    header.SetMarginBottom(10)
+    header.SetMarginTop(16)
+    sinty.ApplyViewEdge(header)
+    const title = sit.NewLabel("")
+    title.SetXalign(0.0)
+    title.AddCssClass("title-2")
+    const subtitle = sit.NewLabel("")
+    subtitle.SetXalign(0.0)
+    subtitle.AddCssClass("dim-label")
+    header.Append(title)
+    header.Append(subtitle)
+    main.Append(header)
+
+    const store = sit.NewListStore()
+    const selection = sit.NewSingleSelection(store)
+    selection.SetAutoselect(false)
+    selection.SetCanUnselect(true)
+    selection.SetSelected(sit.InvalidListPosition())
+    const grid = sit.NewGridView(.Some(selection.AsSelectionModel()), .Some(newCardFactory(app.Window).AsListItemFactory()))
+    grid.AddCssClass("fonts-grid")
+    grid.SetMaxColumns(12)
+    grid.SetMinColumns(1)
+    const scroll = sit.NewScrolledWindow()
+    scroll.SetPolicy(.Never, .Automatic)
+    scroll.SetVexpand(true)
+    scroll.SetChild(grid)
+
+    const empty = sinty.NewStatusPage("system-search", Tr("No Fonts Found"), Tr("Try another name."))
+    const clear = sit.NewButtonWithLabel(Tr("Clear Search"))
+    clear.AddCssClass("pill")
+    clear.AddCssClass("suggested-action")
+    clear.SetHalign(.Center)
+    discard clear.OnClicked(fn() void capture(search) { search.Clear() })
+    empty.SetChild(.Some(clear.AsWidget()))
+    const none = sinty.NewWelcomePage(
+        "dev.sinty.fonts",
+        Tr("No Fonts Installed Yet"),
+        Tr("Fonts you install are only for your account. You can also drop a .ttf or .otf file here.")
+    )
+    none.SetSection(true)
+    const stack = sit.NewStack()
+    stack.SetTransitionType(.Crossfade)
+    discard stack.AddNamed(scroll, "grid")
+    discard stack.AddNamed(empty.Root, "empty")
+    discard stack.AddNamed(none.Root, "none")
+    main.Append(stack)
+    content.Append(main)
+
+    const revealer = sit.NewRevealer()
+    const made = FontsWindow {
+        window = app search = search store = store selection = selection grid = grid stack = stack
+        empty = empty clear = clear title = title subtitle = subtitle revealer = revealer detailName = sit.NewLabel("")
+        detailMeta = sit.NewLabel("") sampleEntry = sit.NewEntry() sizes = sit.NewBox(.Vertical, 10)
+        styles = sit.NewBox(.Vertical, 6) installButton = sit.NewButtonWithLabel(Tr("Install"))
+        removeButton = sit.NewButtonWithLabel(Tr("Remove Font"))
+    }
+    editWindow(key, fn(&record windowRecord) void capture(made) { record.window = .Some(made) })
+    discard app.Window.OnDestroy(fn() void capture(app) {
+        const key = windowKey(app.Window)
+        windows.Edit(fn(&all col.Map<windowRecord>) void capture(key) { discard all.Remove(key) })
+    })
+    buildSidebar(made, sidebar.Content)
+    fillWelcome(made, none)
+    const selected = made.handle()
+    discard selection.OnSelectedNotify(fn() void capture($selected) { selected.onSelected() })
+    revealer.SetTransitionType(.SlideLeft)
+    revealer.SetChild(buildPanel(made))
+    revealer.SetHexpand(false)
+    revealer.SetVisible(false)
+    discard revealer.OnChildRevealed(fn() void capture(revealer) {
+        if !revealer.GetRevealChild() && !revealer.GetChildRevealed() { revealer.SetVisible(false) }
+    })
+    content.Append(revealer)
+    app.SetContent(content)
+    const dropped = made.handle()
+    discard sinty.AttachFileDropTarget(app.Window, fn(files texts.List, x f64, y f64) bool capture($dropped) {
+        discard x
+        discard y
+        if files.Len() > 0 { dropped.PreviewFile(files.At(0)) }
+        true
+    })
+    addKeys(made)
+    addActions(made)
+    made.syncActions()
+    made.Reload()
+    made
+}
+
+fn typed(key String, value String) void {
+    const window = windowFor(key) else { return }
+    if window.query() == value return
+    window.setQuery(value)
+    window.refresh()
+}
+
+fn buildSidebar(window FontsWindow, content sit.Box) void {
+    content.Append(sinty.NewSidebarSectionLabel(Tr("Collections")))
+    const all = categories()
+    all.Each(fn(index i32, found Category) void capture(window, content) {
+        if index == 5 { content.Append(sinty.NewSidebarSectionLabel(Tr("Yours"))) }
+        const row = sinty.NewSidebarRow(found.Icon, found.Label)
+        const target = window.handle()
+        const id = text.Copy(found.Id)
+        discard row.Button.OnClicked(fn() void capture($target, $id) { target.choose(id) })
+        const name = text.Copy(found.Id)
+        editWindow(window.key(), fn(&record windowRecord) void capture(name, row) { record.rows.Set(name, row) })
+        content.Append(row.Button)
+    })
+}
+
+fn fillWelcome(window FontsWindow, page sinty.WelcomePage) void {
+    const chooser = window.handle()
+    page.AddAction("font-x-generic", Tr("Install Font File"), Tr("Choose a .ttf, .otf or .woff file"), fn() void capture($chooser) {
+        chooser.chooseFile()
+    })
+    const browser = window.handle()
+    page.AddAction("computer", Tr("Browse All Fonts"), Tr("See the fonts already on this computer"), fn() void capture($browser) {
+        browser.choose("all")
+    })
+}
+
+fn buildPanel(window FontsWindow) sit.Box {
+    const outer = sit.NewBox(.Vertical, 0)
+    outer.SetSizeRequest(340, -1)
+    outer.SetMarginEnd(16)
+    outer.SetMarginBottom(16)
+    sinty.ApplyViewEdge(outer)
+    const panel = sit.NewBox(.Vertical, 12)
+    panel.AddCssClass("fonts-panel")
+    panel.SetVexpand(true)
+
+    const top = sit.NewBox(.Horizontal, 8)
+    const names = sit.NewBox(.Vertical, 2)
+    names.SetHexpand(true)
+    const name = window.detailName
+    name.SetXalign(0.0)
+    name.SetWrap(true)
+    name.AddCssClass("title-3")
+    const meta = window.detailMeta
+    meta.SetXalign(0.0)
+    meta.AddCssClass("dim-label")
+    names.Append(name)
+    names.Append(meta)
+    top.Append(names)
+    const close = sit.NewButtonFromIconName("window-close-symbolic")
+    close.AddCssClass("flat")
+    close.AddCssClass("circular")
+    close.SetValign(.Start)
+    close.SetTooltipText(Tr("Close"))
+    const closed = window.handle()
+    discard close.OnClicked(fn() void capture($closed) { closed.closePanel() })
+    top.Append(close)
+    panel.Append(top)
+
+    const entry = window.sampleEntry
+    entry.SetText(gio.NewSettings(appId()).GetString("sample-text"))
+    entry.SetPlaceholderText(Tr("Type to preview"))
+    const edited = window.handle()
+    discard entry.OnChanged(fn() void capture($edited) {
+        discard gio.NewSettings(appId()).SetString("sample-text", edited.sampleEntry.GetText())
+        const family = edited.shown() else { return }
+        edited.fillSamples(family)
+    })
+    panel.Append(entry)
+
+    const scroll = sit.NewScrolledWindow()
+    scroll.SetPolicy(.Never, .Automatic)
+    scroll.SetVexpand(true)
+    const inner = sit.NewBox(.Vertical, 14)
+    inner.Append(window.sizes)
+    const stylesTitle = sit.NewLabel(Tr("Styles"))
+    stylesTitle.SetXalign(0.0)
+    stylesTitle.AddCssClass("heading")
+    stylesTitle.SetMarginTop(6)
+    inner.Append(stylesTitle)
+    inner.Append(window.styles)
+    scroll.SetChild(inner)
+    panel.Append(scroll)
+
+    const install = window.installButton
+    install.AddCssClass("suggested-action")
+    install.AddCssClass("pill")
+    const installing = window.handle()
+    discard install.OnClicked(fn() void capture($installing) { installing.installPending() })
+    panel.Append(install)
+    const remove = window.removeButton
+    remove.AddCssClass("flat")
+    const removing = window.handle()
+    discard remove.OnClicked(fn() void capture($removing) { removing.confirmRemove() })
+    panel.Append(remove)
+    outer.Append(panel)
+    outer
+}
+
+fn addKeys(window FontsWindow) void {
+    const keys = sit.NewEventControllerKey()
+    const target = window.handle()
+    discard keys.OnKeyPressed(fn(keyval u32, code u32, state u32) bool capture($target) {
+        discard code
+        discard state
+        if keyval != sit.KeyEscape() || !target.revealer.GetRevealChild() return false
+        target.closePanel()
+        true
+    })
+    window.window.Window.AddController(keys)
+}
+
+fn addCommand(window FontsWindow, name String, $handler fn(FontsWindow) void) void {
+    const target = window.handle()
+    window.window.AddCommand(name, fn() void capture($target, $handler) { handler(target) })
+}
+
+fn addActions(window FontsWindow) void {
+    addCommand(window, "open", fn(target FontsWindow) void { target.chooseFile() })
+    addCommand(window, "install", fn(target FontsWindow) void { target.installPending() })
+    addCommand(window, "remove", fn(target FontsWindow) void { target.confirmRemove() })
+    addCommand(window, "copy-name", fn(target FontsWindow) void {
+        const family = target.shown() else { return }
+        target.title.GetClipboard().SetText(family.Name)
+    })
+    addCommand(window, "find", fn(target FontsWindow) void { target.search.GrabFocusEntry() })
+    addCommand(window, "close-preview", fn(target FontsWindow) void { target.closePanel() })
+    addCommand(window, "toggle-sidebar", fn(target FontsWindow) void {
+        target.window.SetSidebarVisible(!target.window.SidebarVisible())
+    })
+    addCommand(window, "close", fn(target FontsWindow) void { target.window.Window.Close() })
+    const target = window.handle()
+    window.window.AddChoiceCommand("collection", window.current(), fn(id String) void capture($target) { target.choose(id) })
+}

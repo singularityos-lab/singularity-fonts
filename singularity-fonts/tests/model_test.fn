@@ -1,0 +1,34 @@
+package main
+
+import sinty.collections as col
+import std.text
+
+fn familyAt(list col.Vec<Family>, index i32) Family { col.At<Family>(list, index) }
+
+test "the output of fc-list becomes sorted families" {
+    const output = "Noto Sans|Regular|/usr/share/fonts/NotoSans-Regular.ttf|0|80|0\n" +
+        "Noto Sans|Bold Italic|/usr/share/fonts/NotoSans-BoldItalic.ttf|0|200|100\n" +
+        "Noto Sans|Bold|/usr/share/fonts/NotoSans-Bold.ttf|0|200|0\n" +
+        "Noto Sans|Regular|/usr/share/fonts/NotoSans-Regular.ttf|0|80|0\n" +
+        "DejaVu Sans Mono|Book|/usr/share/fonts/DejaVuSansMono.ttf|100|80|0\n" +
+        "Merriweather|Regular|/home/u/.local/share/fonts/Merriweather.ttf|0|80|0\n" +
+        "Dancing Script|Regular|/home/u/.local/share/fonts/Dancing.ttf|0|80|0\n" +
+        "broken line\n"
+    const catalog = ParseCatalog(output, "/home/u/.local/share/fonts")
+    expect(catalog.Families.Len() == 4)
+    const noto = familyAt(catalog.Filter("all", "noto"), 0)
+    expect(noto.Faces.Len() == 3)
+    expect(col.At<Face>(noto.Faces, 0).Style == "Regular")
+    expect(col.At<Face>(noto.Faces, 1).Style == "Bold")
+    expect(col.At<Face>(noto.Faces, 2).Italic)
+    expect(!noto.User && noto.Kind.Id() == "sans")
+    expect(familyAt(catalog.Filter("mono", ""), 0).Name == "DejaVu Sans Mono")
+    expect(familyAt(catalog.Filter("serif", ""), 0).Name == "Merriweather")
+    expect(familyAt(catalog.Filter("display", ""), 0).Name == "Dancing Script")
+    expect(catalog.Filter("user", "").Len() == 2)
+    expect(catalog.Filter("all", "zzz").Len() == 0)
+}
+
+test "fontconfig weights become CSS weights" {
+    expect(PangoWeight(80) == 400 && PangoWeight(200) == 700 && PangoWeight(0) == 100 && PangoWeight(210) == 900)
+}

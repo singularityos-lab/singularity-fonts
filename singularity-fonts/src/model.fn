@@ -1,0 +1,336 @@
+package main
+
+import sinty
+import sinty.collections as col
+import sinty.i18n
+import sit.gio as gio
+import std.format
+import std.fs
+
+import std.parse
+import std.path
+import std.text
+import texts
+
+/// The CSS weight of a fontconfig weight.
+fn PangoWeight(value i32) i32 {
+    if value <= 0 return 100
+    if value <= 40 return 200
+    if value <= 50 return 300
+    if value <= 80 return 400
+    if value <= 100 return 500
+    if value <= 180 return 600
+    if value <= 200 return 700
+    if value <= 205 return 800
+    900
+}
+
+/// What a font family looks like.
+enum Kind {
+    Sans
+    Serif
+    Mono
+    Display
+}
+
+methods Kind {
+    fn Label(self) String {
+        match self {
+            Sans: Tr("Sans Serif")
+            Serif: Tr("Serif")
+            Mono: Tr("Monospace")
+            Display: Tr("Display & Handwriting")
+        }
+    }
+
+    fn Id(self) String {
+        match self {
+            Sans: "sans"
+            Serif: "serif"
+            Mono: "mono"
+            Display: "display"
+        }
+    }
+}
+
+/// One style of a family, in its file.
+struct Face implements col.Cloner<Face> {
+    Style String
+    File String
+    Weight i32
+    Italic bool
+
+    fn Clone(self) Face {
+        Face { Style = text.Copy(self.Style) File = text.Copy(self.File) Weight = self.Weight Italic = self.Italic }
+    }
+}
+
+/// A font family and its styles.
+struct Family implements col.Cloner<Family> {
+    Name String
+    Kind Kind
+    User bool
+    Faces col.Vec<Face>
+
+    fn Clone(self) Family {
+        Family { Name = text.Copy(self.Name) Kind = self.Kind User = self.User Faces = col.CloneVec<Face>(self.Faces) }
+    }
+
+    fn StylesLabel(self) String {
+        const count = self.Faces.Len()
+        i18n.Fill1(TrN("%d style", "%d styles", count), format.I32(count))
+    }
+
+    /// The upright regular face, or the first one.
+    fn Regular(self) Option<Face> {
+        var first Option<Face> = .None
+        var found Option<Face> = .None
+        self.Faces.Each(fn(index i32, face Face) void capture(&first, &found) {
+            if index == 0 { first = .Some(face.Clone()) }
+            if found.IsNone() && !face.Italic && face.Weight == 80 { found = .Some(face.Clone()) }
+        })
+        if found.IsSome() return found
+        first
+    }
+
+    fn sortFaces(&self) void {
+        self.Faces.Sort(fn(a Face, b Face) i32 {
+            if a.Italic != b.Italic {
+                if a.Italic return 1
+                return -1
+            }
+            a.Weight - b.Weight
+        })
+    }
+}
+
+fn UserDirectory() String { gio.XdgUserDataDir() + "/fonts" }
+
+fn containsAny(value String, words [String]) bool {
+    var at usize = 0
+    while at < len(words) {
+        if text.Contains(value, words[at]) return true
+        at += 1
+    }
+    false
+}
+
+/// Guesses what a family looks like from its name and fontconfig spacing.
+fn Classify(family String, spacing i32) Kind {
+    const name = gio.Utf8Strdown(family)
+    if spacing >= 90 || containsAny(name, ["mono", "code", "courier", "console"]) return .Mono
+    if containsAny(name, [
+        "script", "hand", "brush", "comic", "display", "marker", "graffiti", "cursive",
+        "calligraph", "decorative", "pacifico", "lobster", "dancing", "caveat", "chancery", "fraktur"
+    ]) return .Display
+    if text.Contains(name, "sans") return .Sans
+    if containsAny(name, [
+        "serif", "roman", "times", "georgia", "garamond", "baskerville", "bodoni", "caslon",
+        "slab", "book", "merriweather", "playfair"
+    ]) return .Serif
+    .Sans
+}
+
+/// The font families of this computer.
+struct Catalog {
+    Families col.Vec<Family>
+
+    fn Copy(self) Catalog { Catalog { Families = col.CloneVec<Family>(self.Families) } }
+
+    /// The families of a collection whose name holds a text.
+    fn Filter(self, category String, query String) col.Vec<Family> {
+        const wanted = gio.Utf8Casefold(texts.TrimSpace(query))
+        var found = col.NewVec<Family>()
+        self.Families.Each(fn(index i32, family Family) void capture(category, wanted, &found) {
+            discard index
+            if text.Equal(category, "user") && !family.User return
+            const kinds = text.Equal(category, "sans") || text.Equal(category, "serif") || text.Equal(category, "mono") || text.Equal(category, "display")
+            if kinds && !text.Equal(family.Kind.Id(), category) return
+            if !text.IsEmpty(wanted) && !text.Contains(gio.Utf8Casefold(family.Name), wanted) return
+            found.Push(family.Clone())
+        })
+        found
+    }
+
+    /// The family with a name, compared without case when folded.
+    fn Find(self, name String, folded bool) Option<Family> {
+        const wanted = if folded { gio.Utf8Casefold(name) } else { text.Copy(name) }
+        var found Option<Family> = .None
+        self.Families.Each(fn(index i32, family Family) void capture(wanted, folded, &found) {
+            discard index
+            if found.IsSome() return
+            const known = if folded { gio.Utf8Casefold(family.Name) } else { text.Copy(family.Name) }
+            if text.Equal(known, wanted) { found = .Some(family.Clone()) }
+        })
+        found
+    }
+}
+
+fn NewCatalog() Catalog { Catalog { Families = col.NewVec<Family>() } }
+
+fn number(value String) i32 {
+    var end u64 = 0
+    const size = text.ByteLen(value)
+    if size > 0 && texts.ByteAt(value, 0) == 45 { end = 1 }
+    while end < size && texts.ByteAt(value, end) >= 48 && texts.ByteAt(value, end) <= 57 { end += 1 }
+    const parsed = parse.I32(texts.Slice(value, 0, end)) else { return 0 }
+    parsed
+}
+
+/// Reads the output of fc-list; families with a file below userRoot belong to the person.
+fn ParseCatalog(output String, userRoot String) Catalog {
+    var known = col.NewMap<Family>()
+    var seen = col.NewMap<bool>()
+    const lines = texts.Split(output, 10)
+    var index = 0
+    while index < lines.Len() {
+        const parts = texts.Split(lines.At(index), 124)
+        index += 1
+        if parts.Len() < 6 { continue }
+        const name = texts.TrimSpace(parts.At(0))
+        if name == "" || text.StartsWith(name, ".") { continue }
+        if !known.Has(name) {
+            known.Set(name, Family { Name = text.Copy(name) Kind = Classify(name, number(parts.At(3))) User = false Faces = col.NewVec<Face>() })
+        }
+        const file = parts.At(2)
+        const style = parts.At(1)
+        const mark = name + "\n" + file + "#" + style
+        if seen.Has(mark) { continue }
+        seen.Set(mark, true)
+        const user = text.StartsWith(file, userRoot + "/")
+        const face = Face {
+            Style = if style != "" { text.Copy(style) } else { "Regular" }
+            File = text.Copy(file)
+            Weight = number(parts.At(4))
+            Italic = number(parts.At(5)) != 0
+        }
+        discard known.Edit(name, fn(&family Family) void capture(user, face) {
+            if user { family.User = true }
+            family.Faces.Push(face.Clone())
+        })
+    }
+    var catalog = NewCatalog()
+    known.Each(fn(name String, family Family) void capture(&catalog) {
+        discard name
+        var sorted = family.Clone()
+        sorted.sortFaces()
+        catalog.Families.Push($sorted)
+    })
+    catalog.Families.Sort(fn(a Family, b Family) i32 { gio.Utf8Collate(a.Name, b.Name) })
+    catalog
+}
+
+fn argumentsOf(words [String]) texts.List {
+    var list = texts.NewList()
+    var at usize = 0
+    while at < len(words) {
+        list.Append(text.Copy(words[at]))
+        at += 1
+    }
+    list
+}
+
+fn runProgram(words texts.List) String {
+    const done = sinty.RunCommand(words, sinty.CommandFlagsCapture()) else problem {
+        discard problem
+        return ""
+    }
+    text.Copy(done.Output)
+}
+
+fn listFonts() String {
+    runProgram(argumentsOf(["fc-list", "--format", "%{family[0]}|%{style[0]}|%{file}|%{spacing}|%{weight}|%{slant}\\n"]))
+}
+
+/// Lists the installed fonts without blocking.
+fn LoadCatalog($done fn(Catalog) void) void {
+    const root = UserDirectory()
+    discard sinty.RunWithResult<String>(fn() String { listFonts() }, fn(output String) void capture($root, $done) {
+        done(ParseCatalog(output, root))
+    })
+}
+
+fn refreshCache(directory String) void {
+    discard runProgram(argumentsOf(["fc-cache", "-f", text.Copy(directory)]))
+}
+
+fn installNow(source String, directory String) Result<String, String> {
+    const target = directory + "/" + path.FileName(source)
+    if !sinty.MakeFolder(directory) return .Err(Tr("The font folder could not be created."))
+    if sinty.FileExists(target) return .Err("")
+    gio.FileCopy(source, target, 0) else problem { return .Err(text.Copy(problem.Message)) }
+    refreshCache(directory)
+    .Ok(target)
+}
+
+/// Copies a font file into the fonts of the person and refreshes the cache.
+fn InstallFont(source String, $done fn($Result<String, String>) void) void {
+    const from = text.Copy(source)
+    const directory = UserDirectory()
+    discard sinty.RunWithResult<Result<String, String>>(
+        fn() Result<String, String> capture($from, $directory) { installNow(from, directory) },
+        fn(result Result<String, String>) void capture($done) {
+            match result {
+                Ok(target): { done(.Ok(text.Copy(target))) }
+                Err(problem): {
+                    done(.Err(if problem == "" { Tr("A font file with this name is already installed") } else { text.Copy(problem) }))
+                }
+            }
+        }
+    )
+}
+
+/// The files of a family that the person installed.
+fn UserFiles(family Family) texts.List {
+    const root = UserDirectory() + "/"
+    var files = texts.NewList()
+    family.Faces.Each(fn(index i32, face Face) void capture(root, &files) {
+        discard index
+        if text.StartsWith(face.File, root) { files.Append(text.Copy(face.File)) }
+    })
+    files
+}
+
+fn removeNow(files String, directory String) String {
+    const list = texts.Split(files, 10)
+    var index = 0
+    while index < list.Len() {
+        const file = list.At(index)
+        index += 1
+        if file == "" || !sinty.FileExists(file) { continue }
+        gio.FileTrash(file) else problem { return text.Copy(problem.Message) }
+    }
+    refreshCache(directory)
+    ""
+}
+
+/// Moves the files of a family to the trash; done receives a message when that failed.
+fn RemoveFont(family Family, $done fn($Option<String>) void) void {
+    const files = texts.Join(UserFiles(family), "\n")
+    const directory = UserDirectory()
+    discard sinty.RunWithResult<String>(
+        fn() String capture($files, $directory) { removeNow(files, directory) },
+        fn(problem String) void capture($done) {
+            if problem == "" {
+                done(.None)
+                return
+            }
+            done(.Some(text.Copy(problem)))
+        }
+    )
+}
+
+/// Reads the family and style of a font file as "family|style", or nothing when it is not a font.
+fn QueryFont(file String, $done fn($Option<String>) void) void {
+    const asked = text.Copy(file)
+    discard sinty.RunWithResult<String>(
+        fn() String capture($asked) { runProgram(argumentsOf(["fc-query", "--format", "%{family[0]}|%{style[0]}\\n", text.Copy(asked)])) },
+        fn(output String) void capture($done) {
+            if texts.TrimSpace(output) == "" {
+                done(.None)
+                return
+            }
+            done(.Some(texts.Split(output, 10).At(0)))
+        }
+    )
+}

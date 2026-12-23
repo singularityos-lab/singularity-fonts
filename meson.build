@@ -1,4 +1,4 @@
-project('singularity-fonts', ['vala', 'c'],
+project('singularity-fonts', 'c',
   version: '0.1.0',
   meson_version: '>= 0.59.0'
 )
@@ -7,52 +7,74 @@ i18n = import('i18n')
 add_project_arguments('-DGETTEXT_PACKAGE="singularity-fonts"', language: 'c')
 subdir('po')
 
-gnome = import('gnome')
+foundation_binary = get_option('foundation_binary')
 
-gtk_dep   = dependency('sit-1')
-gee_dep   = dependency('gee-0.8')
-pango_dep = dependency('pango', version: '>= 1.56')
-pangocairo_dep = dependency('pangocairo')
-pangoft2_dep = meson.get_compiler('c').find_library('pangoft2-1.0')
-fontconfig_dep = meson.get_compiler('c').find_library('fontconfig')
-math_dep = meson.get_compiler('c').find_library('m')
+if get_option('legacy_vala')
+  add_languages('vala', native: false)
 
-libsingularity_dep = dependency('singularity-1.0',
-  fallback: ['libsingularity', 'libsingularity_dep']
-)
+  gnome = import('gnome')
 
-if not meson.is_subproject() and libsingularity_dep.type_name() == 'internal'
-  libsingularity_vapi_dir = join_paths(meson.project_build_root(), 'subprojects', 'libsingularity')
-  add_project_arguments(['--vapidir=' + libsingularity_vapi_dir], language: 'vala')
+  gtk_dep   = dependency('sit-1')
+  gee_dep   = dependency('gee-0.8')
+  pango_dep = dependency('pango', version: '>= 1.56')
+  pangocairo_dep = dependency('pangocairo')
+  pangoft2_dep = meson.get_compiler('c').find_library('pangoft2-1.0')
+  fontconfig_dep = meson.get_compiler('c').find_library('fontconfig')
+  math_dep = meson.get_compiler('c').find_library('m')
+
+  libsingularity_dep = dependency('singularity-1.0',
+    fallback: ['libsingularity', 'libsingularity_dep']
+  )
+
+  if not meson.is_subproject() and libsingularity_dep.type_name() == 'internal'
+    libsingularity_vapi_dir = join_paths(meson.project_build_root(), 'subprojects', 'libsingularity')
+    add_project_arguments(['--vapidir=' + libsingularity_vapi_dir], language: 'vala')
+  endif
+
+  resources = gnome.compile_resources(
+    'singularity-fonts-resources',
+    'legacy/resources/dev.sinty.fonts.gresource.xml',
+    source_dir: meson.current_source_dir() / 'data' / 'icons',
+  )
+
+  executable('singularity-fonts',
+    files('legacy/src/model.vala', 'legacy/src/sample.vala', 'legacy/src/search.vala', 'legacy/src/window.vala', 'legacy/src/agent_intents.vala', 'legacy/src/app.vala') + [resources],
+    dependencies: [gtk_dep, gee_dep, pango_dep, pangocairo_dep, pangoft2_dep, fontconfig_dep, math_dep, libsingularity_dep],
+    install: true
+  )
+
+  model_test = executable('fonts-test',
+    files('legacy/src/model.vala', 'legacy/tests/model_test.vala'),
+    dependencies: [gee_dep, pango_dep, dependency('gio-2.0')],
+  )
+  test('fonts', model_test)
+
+  shared_module('font-previews',
+    files('legacy/src/sample.vala', 'legacy/plugin/font_previews.vala'),
+    dependencies: [gtk_dep, pango_dep, pangocairo_dep, pangoft2_dep, fontconfig_dep, math_dep, libsingularity_dep, dependency('libpeas-2')],
+    install: true,
+    install_dir: get_option('libdir') / 'singularity' / 'plugins' / 'font-previews'
+  )
+elif foundation_binary == ''
+  foundationc = find_program('foundationc')
+  custom_target('singularity-fonts',
+    output: 'singularity-fonts',
+    command: [foundationc, 'build', meson.current_source_dir() / 'singularity-fonts', '-o', '@OUTPUT@'],
+    build_always_stale: true,
+    build_by_default: true,
+    install: true,
+    install_dir: get_option('bindir')
+  )
+else
+  install_data(foundation_binary,
+    rename: 'singularity-fonts',
+    install_mode: 'rwxr-xr-x',
+    install_dir: get_option('bindir')
+  )
 endif
-
-resources = gnome.compile_resources(
-  'singularity-fonts-resources',
-  'resources/dev.sinty.fonts.gresource.xml',
-  source_dir: meson.current_source_dir() / 'data' / 'icons',
-)
-
-executable('singularity-fonts',
-  files('src/model.vala', 'src/sample.vala', 'src/search.vala', 'src/window.vala', 'src/agent_intents.vala', 'src/app.vala') + [resources],
-  dependencies: [gtk_dep, gee_dep, pango_dep, pangocairo_dep, pangoft2_dep, fontconfig_dep, math_dep, libsingularity_dep],
-  install: true
-)
-
-model_test = executable('fonts-test',
-  files('src/model.vala', 'tests/model_test.vala'),
-  dependencies: [gee_dep, pango_dep, dependency('gio-2.0')],
-)
-test('fonts', model_test)
 
 install_data('data/dev.sinty.fonts.desktop',
   install_dir: get_option('datadir') / 'applications'
-)
-
-shared_module('font-previews',
-  files('src/sample.vala', 'plugin/font_previews.vala'),
-  dependencies: [gtk_dep, pango_dep, pangocairo_dep, pangoft2_dep, fontconfig_dep, math_dep, libsingularity_dep, dependency('libpeas-2')],
-  install: true,
-  install_dir: get_option('libdir') / 'singularity' / 'plugins' / 'font-previews'
 )
 
 install_data('plugin/font-previews.plugin',
@@ -75,6 +97,11 @@ configure_file(
   output: 'dev.sinty.fonts.service',
   configuration: service_conf,
   install_dir: get_option('datadir') / 'dbus-1' / 'services'
+)
+
+install_subdir('data/icons/symbolic',
+  install_dir: get_option('datadir') / 'singularity-fonts' / 'icons',
+  strip_directory: true
 )
 
 install_data('data/dev.sinty.fonts.gschema.xml',
