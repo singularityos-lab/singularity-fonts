@@ -83,7 +83,8 @@ fn answerInstall(host sinty.AppHost, call sinty.AgentCall) void {
         const answering = sinty.KeepAgentCall(kept)
         InstallFont(file, fn($result Result<String, String>) void capture($answering, $name, host) {
             const installed = result else problem {
-                sinty.FailIntent(answering, .Failed, problem)
+                const present = problem == alreadyInstalled()
+                sinty.FailIntent(answering, if present { .Exists } else { .Failed }, problem)
                 host.Release()
                 return
             }
@@ -123,7 +124,7 @@ fn answerRemove(host sinty.AppHost, call sinty.AgentCall) void {
             return
         }
         if !family.User {
-            sinty.FailIntent(kept, .Failed, family.Name + " comes with the system and cannot be removed here")
+            sinty.FailIntent(kept, .PermissionDenied, family.Name + " comes with the system and cannot be removed here")
             host.Release()
             return
         }

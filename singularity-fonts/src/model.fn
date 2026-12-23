@@ -5,8 +5,6 @@ import sinty.collections as col
 import sinty.i18n
 import sit.gio as gio
 import std.format
-import std.fs
-
 import std.parse
 import std.path
 import std.text
@@ -263,6 +261,8 @@ fn installNow(source String, directory String) Result<String, String> {
     .Ok(target)
 }
 
+fn alreadyInstalled() String { Tr("A font file with this name is already installed") }
+
 /// Copies a font file into the fonts of the person and refreshes the cache.
 fn InstallFont(source String, $done fn($Result<String, String>) void) void {
     const from = text.Copy(source)
@@ -273,7 +273,7 @@ fn InstallFont(source String, $done fn($Result<String, String>) void) void {
             match result {
                 Ok(target): { done(.Ok(text.Copy(target))) }
                 Err(problem): {
-                    done(.Err(if problem == "" { Tr("A font file with this name is already installed") } else { text.Copy(problem) }))
+                    done(.Err(if problem == "" { alreadyInstalled() } else { text.Copy(problem) }))
                 }
             }
         }
