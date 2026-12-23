@@ -1,0 +1,39 @@
+package fontpreviews
+
+import sinty
+import sit
+
+struct pluginState {
+    context Option<sinty.FilesPluginContext>
+}
+
+@threadlocal
+var plugin pluginState = pluginState { context = .None }
+
+/// The plugin of Files that shows font files with a sample written in the font.
+fn newFontPreviewsPlugin() sinty.FilesPlugin {
+    const provider = newFontIconProvider()
+    const taken = provider.Clone()
+    sinty.NewFilesPlugin(
+        fn(context sinty.FilesPluginContext) void capture($provider) {
+            var given Option<sinty.FilesPluginContext> = .Some(context.Clone())
+            plugin.Edit(fn(&state pluginState) void capture(&given) { state.context = replace given with .None })
+            context.AddFileIconProvider(provider)
+        },
+        fn() void capture($taken) {
+            const held = plugin.Edit(fn(&state pluginState) Option<sinty.FilesPluginContext> {
+                const context = replace state.context with .None
+                context
+            })
+            const context = held else { return }
+            context.RemoveFileIconProvider(taken)
+        }
+    )
+}
+
+fn newFontIconProvider() sinty.FileIconProvider {
+    sinty.NewFileIconProvider(
+        fn(path String, contentType String) bool { path != "" && sinty.IsFontFile(path, contentType) },
+        fn(path String, size i32, done sinty.Callback<Option<sit.Texture>>) void { done.Call(sinty.FontFileIcon(path, size)) }
+    )
+}

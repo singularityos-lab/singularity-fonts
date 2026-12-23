@@ -77,6 +77,31 @@ install_data('data/dev.sinty.fonts.desktop',
   install_dir: get_option('datadir') / 'applications'
 )
 
+foundation_font_previews = get_option('foundation_font_previews')
+
+if not get_option('legacy_vala') and foundation_font_previews == ''
+  font_previews_bundle = custom_target('font_previews-bundle',
+    output: 'font_previews-bundle',
+    command: [find_program('foundationc'), 'build-library', meson.current_source_dir() / 'plugin',
+              '--backend', 'llvm', '--kind', 'shared', '-o', '@OUTPUT@'],
+    build_always_stale: true
+  )
+  custom_target('font_previews-module',
+    input: font_previews_bundle,
+    output: 'libfont-previews.so',
+    command: ['cp', '@INPUT@' / 'lib' / 'libfont_previews.so', '@OUTPUT@'],
+    build_by_default: true,
+    install: true,
+    install_dir: get_option('libdir') / 'singularity' / 'plugins' / 'font-previews'
+  )
+elif not get_option('legacy_vala')
+  install_data(foundation_font_previews,
+    rename: 'libfont-previews.so',
+    install_mode: 'rwxr-xr-x',
+    install_dir: get_option('libdir') / 'singularity' / 'plugins' / 'font-previews'
+  )
+endif
+
 install_data('plugin/font-previews.plugin',
   install_dir: get_option('libdir') / 'singularity' / 'plugins' / 'font-previews'
 )
