@@ -578,6 +578,7 @@ fn styleRow(family String, face Face) sit.Box {
 }
 
 fn emptyBox(box sit.Box) void {
+    sit.ReleaseChildren(box)
     while true {
         const child = box.GetFirstChild() else { return }
         box.Remove(child)
