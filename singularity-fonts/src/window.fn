@@ -67,8 +67,7 @@ struct FontsWindow {
     stack sit.Stack
     empty sinty.StatusPage
     clear sit.Button
-    title sit.Label
-    subtitle sit.Label
+    heading sinty.ViewHeading
     revealer sit.Revealer
     detailName sit.Label
     detailMeta sit.Label
@@ -83,7 +82,7 @@ struct FontsWindow {
     fn handle(self) FontsWindow {
         FontsWindow {
             window = self.window search = self.search store = self.store selection = self.selection
-            grid = self.grid stack = self.stack empty = self.empty clear = self.clear title = self.title subtitle = self.subtitle
+            grid = self.grid stack = self.stack empty = self.empty clear = self.clear heading = self.heading
             revealer = self.revealer detailName = self.detailName detailMeta = self.detailMeta sampleEntry = self.sampleEntry
             sizes = self.sizes styles = self.styles installButton = self.installButton removeButton = self.removeButton
         }
@@ -250,8 +249,8 @@ struct FontsWindow {
             record.listed = record.catalog.Filter(current, query)
             count = record.listed.Len()
         })
-        self.title.SetLabel(if searching { Tr("Results") } else { labelFor(current) })
-        self.subtitle.SetLabel(i18n.Fill1(TrN("%d family", "%d families", count), format.I32(count)))
+        self.heading.Show(if searching { Tr("Results") } else { labelFor(current) }, !searching)
+        self.heading.Subtitle.SetLabel(i18n.Fill1(TrN("%d family", "%d families", count), format.I32(count)))
         const added = u32.From(count) else { 0 }
         self.store.SpliceWith(0, 0, added, fn(index u32) sit.ModelItem { .Number(i64.From(index)) })
         self.showPlace(count, searching, current)
@@ -660,21 +659,8 @@ fn NewFontsWindow(host sinty.AppHost) FontsWindow {
     const content = sit.NewBox(.Horizontal, 0)
     const main = sit.NewBox(.Vertical, 0)
     main.SetHexpand(true)
-    const header = sit.NewBox(.Vertical, 2)
-    header.SetMarginStart(24)
-    header.SetMarginEnd(24)
-    header.SetMarginBottom(10)
-    header.SetMarginTop(16)
-    sinty.ApplyViewEdge(header)
-    const title = sit.NewLabel("")
-    title.SetXalign(0.0)
-    title.AddCssClass("title-2")
-    const subtitle = sit.NewLabel("")
-    subtitle.SetXalign(0.0)
-    subtitle.AddCssClass("dim-label")
-    header.Append(title)
-    header.Append(subtitle)
-    main.Append(header)
+    const heading = sinty.NewViewHeading(app, 24)
+    main.Append(heading.Root)
 
     const store = sit.NewListStore()
     const selection = sit.NewSingleSelection(store)
@@ -714,7 +700,7 @@ fn NewFontsWindow(host sinty.AppHost) FontsWindow {
     const revealer = sit.NewRevealer()
     const made = FontsWindow {
         window = app search = search store = store selection = selection grid = grid stack = stack
-        empty = empty clear = clear title = title subtitle = subtitle revealer = revealer detailName = sit.NewLabel("")
+        empty = empty clear = clear heading = heading revealer = revealer detailName = sit.NewLabel("")
         detailMeta = sit.NewLabel("") sampleEntry = sit.NewEntry() sizes = sit.NewBox(.Vertical, 10)
         styles = sit.NewBox(.Vertical, 6) installButton = sit.NewButtonWithLabel(Tr("Install"))
         removeButton = sit.NewButtonWithLabel(Tr("Remove Font"))
@@ -881,7 +867,7 @@ fn addActions(window FontsWindow) void {
     addCommand(window, "remove", fn(target FontsWindow) void { target.confirmRemove() })
     addCommand(window, "copy-name", fn(target FontsWindow) void {
         const family = target.shown() else { return }
-        target.title.GetClipboard().SetText(family.Name)
+        target.heading.Title.GetClipboard().SetText(family.Name)
     })
     addCommand(window, "find", fn(target FontsWindow) void { target.search.GrabFocusEntry() })
     addCommand(window, "close-preview", fn(target FontsWindow) void { target.closePanel() })
