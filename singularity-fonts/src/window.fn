@@ -316,7 +316,6 @@ struct FontsWindow {
         emptyBox(self.sizes)
         emptyBox(self.styles)
         const face = regularFace(family)
-        const file = self.pendingFile()
         const sample = self.sampleText()
         const points = [12, 16, 22, 30, 40]
         var at usize = 0
@@ -332,16 +331,16 @@ struct FontsWindow {
             label.SetWrap(true)
             label.SetWrapMode(.WordChar)
             label.SetSelectable(true)
-            applyFace(label, family.Name, face, file, points[at])
+            ApplyFont(label, family.Name, face.Weight, face.Italic, points[at])
             row.Append(label)
             self.sizes.Append(row)
             at += 1
         }
         const styles = self.styles
         const name = text.Copy(family.Name)
-        family.Faces.Each(fn(index i32, style Face) void capture(styles, name, file) {
+        family.Faces.Each(fn(index i32, style Face) void capture(styles, name) {
             discard index
-            styles.Append(styleRow(name, style, file))
+            styles.Append(styleRow(name, style))
         })
     }
 
@@ -395,6 +394,7 @@ struct FontsWindow {
                 window.showError(Tr("Not a Font"), i18n.Fill1(Tr("\"%s\" could not be read as a font file."), path.FileName(asked)))
                 return
             }
+            if !sit.AddFontFile(asked) { sit.Warning("", "Preview font failed: " + asked) }
             window.selection.SetSelected(sit.InvalidListPosition())
             window.showFamily(fileFamily(described, asked), asked)
         })
@@ -558,27 +558,14 @@ fn fileFamily(described String, file String) Family {
     Family { Name = text.Copy(name) Kind = Classify(name, 0) User = false Faces = faces }
 }
 
-fn applyFace(label sit.Label, family String, face Face, file String, points i32) void {
-    if file != "" {
-        match sit.OpenFontFile(file) {
-            Some(opened): {
-                sit.SetLabelFontFile(label, opened, f64.From(points))
-                return
-            }
-            None: {}
-        }
-    }
-    ApplyFont(label, family, face.Weight, face.Italic, points)
-}
-
-fn styleRow(family String, face Face, file String) sit.Box {
+fn styleRow(family String, face Face) sit.Box {
     const row = sit.NewBox(.Horizontal, 10)
     row.AddCssClass("fonts-style-row")
     const label = sit.NewLabel(face.Style)
     label.SetXalign(0.0)
     label.SetHexpand(true)
     label.SetEllipsize(.End)
-    applyFace(label, family, face, file, 15)
+    ApplyFont(label, family, face.Weight, face.Italic, 15)
     row.Append(label)
     const source = sit.NewLabel(path.FileName(face.File))
     source.AddCssClass("dim-label")
