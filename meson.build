@@ -57,6 +57,7 @@ if get_option('legacy_vala')
   )
 elif foundation_binary == ''
   foundationc = find_program('foundationc')
+  run_command('foundation', 'package', 'prepare', meson.current_source_dir() / 'singularity-fonts', check: true)
   custom_target('singularity-fonts',
     output: 'singularity-fonts',
     command: [foundationc, 'build', meson.current_source_dir() / 'singularity-fonts', '-o', '@OUTPUT@'],
@@ -80,6 +81,7 @@ install_data('data/dev.sinty.fonts.desktop',
 foundation_font_previews = get_option('foundation_font_previews')
 
 if not get_option('legacy_vala') and foundation_font_previews == ''
+  run_command('foundation', 'package', 'prepare', meson.current_source_dir() / 'plugin', check: true)
   font_previews_bundle = custom_target('font_previews-bundle',
     output: 'font_previews-bundle',
     command: [find_program('foundationc'), 'build-library', meson.current_source_dir() / 'plugin',

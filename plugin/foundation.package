@@ -7,5 +7,5 @@ native_library c
 native_name font_previews
 target linux
 source src
-dependency sit 1.0.0 path ../../libsinty-own/sit/foundation/sit
-dependency sinty 0.1.62 path ../../libsinty-own/repo/sinty
+dependency sit ^1.0.0 registry foundation
+dependency sinty ^0.2.0 registry foundation
