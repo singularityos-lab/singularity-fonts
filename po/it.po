@@ -1,0 +1,192 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: singularity-fonts\n"
+"Language: it\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#, c-format
+msgid "%d family"
+msgid_plural "%d families"
+msgstr[0] "%d famiglia"
+msgstr[1] "%d famiglie"
+
+#, c-format
+msgid "%d style"
+msgid_plural "%d styles"
+msgstr[0] "%d stile"
+msgstr[1] "%d stili"
+
+msgid "A font file with this name is already installed"
+msgstr "Un file di font con questo nome è già installato"
+
+msgid "All Fonts"
+msgstr "Tutti i font"
+
+msgid "Browse All Fonts"
+msgstr "Sfoglia tutti i font"
+
+msgid "Choose a .ttf, .otf or .woff file"
+msgstr "Scegli un file .ttf, .otf o .woff"
+
+msgid "Choose a Font File"
+msgstr "Scegli un file di font"
+
+msgid "Choose a font file to install"
+msgstr "Scegli un file di font da installare"
+
+msgid "Clear Search"
+msgstr "Cancella ricerca"
+
+msgid "Close"
+msgstr "Chiudi"
+
+msgid "Close Preview"
+msgstr "Chiudi anteprima"
+
+msgid "Close Window"
+msgstr "Chiudi finestra"
+
+msgid "Collections"
+msgstr "Raccolte"
+
+msgid "Copy Font Name"
+msgstr "Copia nome del font"
+
+msgid "Could Not Install"
+msgstr "Installazione non riuscita"
+
+msgid "Could Not Remove"
+msgstr "Impossibile rimuovere"
+
+msgid "Display & Handwriting"
+msgstr "Decorativi e calligrafici"
+
+msgid "Display and Handwriting"
+msgstr "Decorativi e calligrafici"
+
+msgid "Edit"
+msgstr "Modifica"
+
+msgid "File"
+msgstr "File"
+
+msgid "Find"
+msgstr "Trova"
+
+msgid "Font Files"
+msgstr "File di font"
+
+msgid "Font Installed"
+msgid_plural "Fonts Installed"
+msgstr[0] "Font installato"
+msgstr[1] "Font installati"
+
+msgid "Fonts"
+msgstr "Font"
+
+msgid "Fonts you install are only for your account. You can also drop a .ttf or .otf file here."
+msgstr "I font che installi valgono solo per il tuo account. Puoi anche trascinare qui un file .ttf o .otf."
+
+msgid "Install"
+msgstr "Installa"
+
+msgid "Install Font"
+msgstr "Installa font"
+
+msgid "Install Font File"
+msgstr "Installa file di font"
+
+msgid "Installed by You"
+msgstr "Installati da te"
+
+msgid "Installed by you"
+msgstr "Installato da te"
+
+msgid "Installed for everyone"
+msgstr "Installato per tutti"
+
+msgid "Monospace"
+msgstr "A larghezza fissa"
+
+msgid "No Fonts Found"
+msgstr "Nessun font trovato"
+
+msgid "No Fonts Installed Yet"
+msgstr "Nessun font ancora installato"
+
+msgid "No Fonts in This Collection"
+msgstr "Nessun font in questa raccolta"
+
+msgid "Not a Font"
+msgstr "Non è un font"
+
+msgid "Not installed"
+msgstr "Non installato"
+
+msgid "Open Font File…"
+msgstr "Apri file di font…"
+
+msgid "Quit"
+msgstr "Esci"
+
+msgid "Remove"
+msgstr "Rimuovi"
+
+msgid "Remove Font"
+msgstr "Rimuovi font"
+
+msgid "Remove Font?"
+msgstr "Rimuovere il font?"
+
+msgid "Remove Font…"
+msgstr "Rimuovi font…"
+
+msgid "Results"
+msgstr "Risultati"
+
+msgid "Sans Serif"
+msgstr "Senza grazie"
+
+msgid "Search Fonts"
+msgstr "Cerca font"
+
+msgid "See the fonts already on this computer"
+msgstr "Vedi i font già presenti su questo computer"
+
+msgid "Serif"
+msgstr "Con grazie"
+
+msgid "Settings"
+msgstr "Impostazioni"
+
+msgid "Styles"
+msgstr "Stili"
+
+msgid "The quick brown fox jumps over the lazy dog"
+msgstr "Ma la volpe, col suo balzo, ha raggiunto il quieto Fido"
+
+msgid "Toggle Sidebar"
+msgstr "Mostra o nascondi la barra laterale"
+
+msgid "Try another name."
+msgstr "Prova con un altro nome."
+
+msgid "Type to preview"
+msgstr "Scrivi per vedere l'anteprima"
+
+msgid "View"
+msgstr "Visualizza"
+
+msgid "Yours"
+msgstr "I tuoi"
+
+#, c-format
+msgid "\"%s\" could not be read as a font file."
+msgstr "Impossibile leggere \"%s\" come file di font."
+
+#, c-format
+msgid "\"%s\" will be moved to the Trash. Documents using it will show another font."
+msgstr "\"%s\" andrà nel Cestino. I documenti che lo usano mostreranno un altro font."

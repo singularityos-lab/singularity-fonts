@@ -1,6 +1,10 @@
 [Desktop Entry]
 Name=Fonts
+Name[es]=Fuentes
+Name[it]=Font
 Comment=Browse, preview and install fonts
+Comment[es]=Explora, previsualiza e instala fuentes
+Comment[it]=Sfoglia, prova e installa i font
 Exec=singularity-fonts %U
 Icon=dev.sinty.fonts
 Terminal=false
@@ -9,9 +13,13 @@ Categories=Graphics;Utility;
 X-Sinty-FormFactors=desktop;tablet;phone
 MimeType=font/ttf;font/otf;font/collection;font/woff;font/woff2;application/x-font-ttf;application/x-font-otf;
 Keywords=font;typeface;type;install;preview;
+Keywords[es]=fuente;tipografía;letra;instalar;vista previa;
+Keywords[it]=font;carattere;tipografia;installa;anteprima;
 StartupWMClass=dev.sinty.fonts
 Actions=install;
 
 [Desktop Action install]
 Name=Install Font File…
+Name[es]=Instalar archivo de fuente…
+Name[it]=Installa file di font…
 Exec=singularity-fonts --install
